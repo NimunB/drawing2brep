@@ -94,6 +94,17 @@ def tied_share(groups: list[list[float]]) -> float:
     return sum(max(group) - min(group) < 1e-9 for group in groups) / len(groups)
 
 
+# Says why training should stop early, or None: the last two checks are both clearly worse.
+def stop_reason(first: dict, checks: list[dict], reward_drop: float, valid_drop: float):
+    if len(checks) < 2:
+        return None
+    # One bad check can be noise from a small set of drawings, so two in a row are needed.
+    for mark, drop in (("reward", reward_drop), ("valid", valid_drop)):
+        if all(check[mark] < first[mark] - drop for check in checks[-2:]):
+            return f"{mark} was more than {drop} below its starting value at two checks in a row"
+    return None
+
+
 # Loads the model with the fine-tuned LoRA weights attached and ready to be trained further.
 def load_for_grpo(model_id: str, device: str, adapter: Path):
     # These libraries are only installed on the GPU machine, so they are imported here.
@@ -202,6 +213,7 @@ def train(model, processor, schedule, validation_pairs, args, run_dir: Path, poo
         model, processor, validation_pairs, image_root, device, args.max_new_tokens, pool
     )
     best = {"reward": first["reward"], "round": 0}
+    checks: list[dict] = []
     with (run_dir / "log.jsonl").open("a") as handle:
         handle.write(json.dumps({"round": 0, "validation": first}) + "\n")
     print(json.dumps({"round": 0, "validation": first}))
@@ -276,6 +288,7 @@ def train(model, processor, schedule, validation_pairs, args, run_dir: Path, poo
                 model, processor, validation_pairs, image_root, device, args.max_new_tokens, pool
             )
             record["validation"] = check
+            checks.append(check)
             # Remember which checkpoint scored highest on the held-back drawings so far.
             if check["reward"] > best["reward"]:
                 best = {"reward": check["reward"], "round": round_number}
@@ -285,6 +298,13 @@ def train(model, processor, schedule, validation_pairs, args, run_dir: Path, poo
         with (run_dir / "log.jsonl").open("a") as handle:
             handle.write(json.dumps(record) + "\n")
         print(json.dumps(record))
+        # Training that is making the model worse is ended here, with nobody watching.
+        reason = stop_reason(first, checks, args.stop_reward_drop, args.stop_valid_drop)
+        if reason:
+            with (run_dir / "log.jsonl").open("a") as handle:
+                handle.write(json.dumps({"round": round_number, "stopped": reason}) + "\n")
+            print(f"stopped early: {reason}")
+            break
         if round_number >= args.rounds:
             break
     print(f"finished; highest validation reward: {best}")
@@ -307,6 +327,8 @@ def main() -> None:
     parser.add_argument("--warmup", type=float, default=0.05)
     parser.add_argument("--check-every", type=int, default=25)
     parser.add_argument("--check-count", type=int, default=50)
+    parser.add_argument("--stop-reward-drop", type=float, default=0.03)
+    parser.add_argument("--stop-valid-drop", type=float, default=0.02)
     parser.add_argument("--validation-count", type=int, default=VALIDATION_COUNT)
     parser.add_argument("--seed", type=int, default=SEED)
     args = parser.parse_args()

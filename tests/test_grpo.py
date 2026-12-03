@@ -6,6 +6,7 @@ from d2b.models.grpo import (
     check_drawings,
     count_steps,
     mean_marks,
+    stop_reason,
     tied_share,
     trim_reply,
 )
@@ -80,3 +81,36 @@ def test_check_drawings_are_fixed():
     pairs = [pair(str(n), 1) for n in range(30)]
     assert check_drawings(pairs, 5) == check_drawings(pairs, 5)
     assert len(check_drawings(pairs, 5)) == 5
+
+
+FIRST = {"reward": 0.58, "valid": 0.078}
+
+
+# Makes the result of one progress check with the given reward and valid mark.
+def check(reward: float, valid: float = 0.078) -> dict:
+    return {"reward": reward, "valid": valid}
+
+
+# One check is never enough to stop, however bad it is.
+def test_one_bad_check_does_not_stop():
+    assert stop_reason(FIRST, [check(0.1)], 0.03, 0.02) is None
+
+
+# A bad check followed by a recovery does not stop training.
+def test_recovery_does_not_stop():
+    assert stop_reason(FIRST, [check(0.50), check(0.57)], 0.03, 0.02) is None
+
+
+# Two checks in a row with the reward clearly down stop training.
+def test_two_low_rewards_stop():
+    assert "reward" in stop_reason(FIRST, [check(0.60), check(0.54), check(0.53)], 0.03, 0.02)
+
+
+# A fall in valid programs stops training even when the reward has held up.
+def test_two_low_valid_marks_stop():
+    assert "valid" in stop_reason(FIRST, [check(0.58, 0.05), check(0.58, 0.05)], 0.03, 0.02)
+
+
+# A drop that stays inside the allowed amount does not stop training.
+def test_small_drop_is_tolerated():
+    assert stop_reason(FIRST, [check(0.56), check(0.56)], 0.03, 0.02) is None

@@ -208,6 +208,7 @@ def train(model, processor, schedule, validation_pairs, args, run_dir: Path, poo
 
     for round_number, drawings in enumerate(batches(schedule, args.drawings_per_round), 1):
         # Move 2: the model writes a group of programs for each drawing, with randomness on.
+        clock = time.time()
         model.eval()
         samples = []
         for pair in drawings:
@@ -224,10 +225,16 @@ def train(model, processor, schedule, validation_pairs, args, run_dir: Path, poo
             samples += [(pair, image, tokens) for tokens in group]
         model.train()
 
+        seconds = {"writing": time.time() - clock}
+        clock = time.time()
+
         # Move 3: every program is run and scored, on the processor's cores.
         texts = [processor.decode(tokens, skip_special_tokens=True) for _, _, tokens in samples]
         tasks = [(text, pair["program"]) for text, (pair, _, _) in zip(texts, samples, strict=True)]
         rewards = pool.map(score_task, tasks)
+
+        seconds["scoring"] = time.time() - clock
+        clock = time.time()
 
         # Move 4: each program is compared with the others written for the same drawing.
         groups = batches([reward.total for reward in rewards], args.group_size)
@@ -250,7 +257,10 @@ def train(model, processor, schedule, validation_pairs, args, run_dir: Path, poo
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
 
+        seconds["learning"] = time.time() - clock
         record = {"round": round_number, "minutes": (time.time() - started) / 60.0}
+        # How long each move took, to see where a round's time goes.
+        record["seconds"] = {move: round(value, 1) for move, value in seconds.items()}
         record |= mean_marks(rewards)
         record["tied_groups"] = tied_share(groups)
         record["mean_tokens"] = sum(len(tokens) for _, _, tokens in samples) / len(samples)

@@ -161,10 +161,10 @@ Built: converter with verification, Ray pipeline, geometric evaluator with a san
 
 Next:
 
-- [ ] Demo: upload a drawing, see the solid
 - [ ] GRPO with a geometric reward
-- [ ] Execute, check, repair loop
+- [ ] Demo: upload a drawing, see the solid
 - [ ] WebGL viewer with MCP tools for natural-language edits, with approval before each change
+- [ ] Execute, check, repair loop
 
 ## Quickstart
 

@@ -73,3 +73,8 @@ def test_unclosed_code_block_earns_nothing():
 def test_refused_code_earns_nothing():
     reply = "```python\nimport os\nimport cadquery as cq\nresult = cq.Workplane().box(2, 3, 4)\n```"
     assert score_reply(reply, BOX).total == 0.0
+
+
+# A program with a syntax error counts as a crash, not as unsafe code.
+def test_syntax_error_earns_first_rung():
+    assert score_reply("```python\nresult = cq.Workplane(.box(1, 1, 1)\n```", BOX).total == FINISHED

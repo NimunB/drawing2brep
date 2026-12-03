@@ -58,8 +58,8 @@ def score_reply(reply: str, reference: cq.Shape) -> Reward:
     if program is None:
         return combine(False, False, 0, 0.0)
     outcome = run_untrusted(program)
-    # Code the sandbox refuses to run earns nothing, so unsafe code is never rewarded.
-    if outcome.status == "rejected":
+    # Code the sandbox refuses as unsafe earns nothing; a plain syntax error is an ordinary crash.
+    if outcome.status == "rejected" and not outcome.detail.startswith("syntax error"):
         return combine(False, False, 0, 0.0)
     if outcome.status != "ok":
         return combine(True, False, 0, 0.0)

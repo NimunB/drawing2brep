@@ -177,6 +177,10 @@ def reply_loss(model, processor, image, reply_tokens: list[int], device: str):
     prompt_length = inputs["input_ids"].shape[1]
     inputs["input_ids"] = torch.cat([inputs["input_ids"], reply], dim=1)
     inputs["attention_mask"] = torch.ones_like(inputs["input_ids"])
+    # The processor marks each prompt token as text or image; the reply's tokens are all text.
+    if "mm_token_type_ids" in inputs:
+        text_marks = torch.zeros_like(reply)
+        inputs["mm_token_type_ids"] = torch.cat([inputs["mm_token_type_ids"], text_marks], dim=1)
     # Only the reply's tokens are targets; the instructions and the drawing are context.
     labels = inputs["input_ids"].clone()
     labels[:, :prompt_length] = IGNORE

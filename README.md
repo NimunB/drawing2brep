@@ -2,7 +2,7 @@
 
 Engineers describe parts with 2D technical drawings, but design software needs a 3D model that can be edited. This project turns a 2D drawing of a part into an editable 3D CAD program, checks the result against the true geometry, and (planned) lets you change it with requests like "make it 5 mm thicker". This is a vision-language task: the model reads an image and writes code. It is trained and tested on [Fusion 360 Gallery](https://github.com/AutodeskAILab/Fusion360GalleryDataset), Autodesk Research's dataset of real designs with their construction history.
 
-> **Status:** the pipeline runs end to end, from the raw dataset to a fine-tuned model scored on 3D geometry. LoRA fine-tuning takes an open 3B model from 1.2% to 81.1% valid solids and from 0.005 to 0.533 mean IoU (see [Results](#results)). Next: training on a geometric reward, and a demo.
+> **Status:** the pipeline runs end to end, from the raw dataset to a model trained on a geometric reward and scored on 3D geometry. Supervised fine-tuning takes an open 3B model from 0.005 to 0.533 mean IoU, and GRPO on a geometric reward takes it to 0.635 with 98.8% valid solids. Both train LoRA weights (see [Results](#results)). Next: a demo.
 
 ## Example
 
@@ -46,50 +46,57 @@ The program above is the verified label for this part: what the model is trained
 
 ## Results
 
-Every model is scored on the same 243 test drawings, with the same prompt, one attempt per drawing and no examples in the prompt. Each program is executed in a sandbox and the solid it builds is compared with the ground-truth solid. Per-part measurements are in [`results/`](results/).
+Every model is scored on the same 243 test drawings, with the same prompt, one attempt per drawing and no examples in the prompt. The open model is trained in two stages. SFT is supervised fine-tuning: it learns from correct programs. GRPO is reinforcement learning: it learns from a score on the programs it writes. Both stages train the same LoRA weights. Each program is executed in a sandbox and the solid it builds is compared with the ground-truth solid. Per-part measurements are in [`results/`](results/).
 
-| Measure | Claude Opus 5.5, zero-shot | Qwen2.5-VL (3B), zero-shot | Qwen2.5-VL (3B), fine-tuned |
-| --- | --- | --- | --- |
-| Valid solid | 99.6% | 1.2% | 81.1% |
-| Mean IoU | 0.940 | 0.005 | 0.533 |
-| IoU > 0.9 | 86.0% | 0.4% | 33.3% |
-| Chamfer distance | 0.0029 | – | 0.0093 |
-| Volume error | 0.1% | – | 13.0% |
+| Measure | Claude Opus 5.5, zero-shot | Qwen2.5-VL (3B), zero-shot | Qwen2.5-VL (3B), SFT | Qwen2.5-VL (3B), SFT + GRPO |
+| --- | --- | --- | --- | --- |
+| Valid solid | 99.6% | 1.2% | 81.1% | 98.8% |
+| Mean IoU | 0.940 | 0.005 | 0.533 | 0.635 |
+| IoU > 0.9 | 86.0% | 0.4% | 33.3% | 38.3% |
+| Chamfer distance | 0.0029 | – | 0.0093 | 0.0098 |
+| Volume error | 0.1% | – | 13.0% | 25.0% |
 
 - **How it is scored.** IoU is measured after aligning the centres of the two solids, because a drawing does not show where a part sits in space. Size and orientation are graded. A reply with no valid solid counts as IoU 0. Chamfer distance and volume error are medians over valid solids, and are left empty for zero-shot Qwen because it built only 3.
-- **The open model does not know CadQuery until it is fine-tuned.** Zero-shot, 238 of its 243 programs stop on a name that does not exist, such as `cube(...)`. After fine-tuning none do, and valid solids rise from 3 to 197.
+- **The open model does not know CadQuery until SFT.** Zero-shot, 238 of its 243 programs stop on a name that does not exist, such as `cube(...)`. After SFT none do, and valid solids rise from 3 to 197.
 - **The dataset is easy by design.** About half its parts are a single extrude, and the drawings are clean and computer-generated.
 
 **Outcome of every program.** Each model wrote one program per test drawing. This is how many of the 243 ended in each outcome:
 
-| Outcome | Claude Opus 5.5, zero-shot | Qwen2.5-VL (3B), zero-shot | Qwen2.5-VL (3B), fine-tuned |
-| --- | --- | --- | --- |
-| Valid solid, IoU above 0.9 | 209 | 1 | 81 |
-| Valid solid, IoU from 0.5 to 0.9 | 24 | 0 | 47 |
-| Valid solid, IoU below 0.5 | 9 | 2 | 69 |
-| Reply reached the length limit unfinished | 0 | 1 | 27 |
-| Program raised an error | 1 | 239 | 10 |
-| Solid was invalid | 0 | 0 | 9 |
-| **Total** | **243** | **243** | **243** |
+| Outcome | Claude Opus 5.5, zero-shot | Qwen2.5-VL (3B), zero-shot | Qwen2.5-VL (3B), SFT | Qwen2.5-VL (3B), SFT + GRPO |
+| --- | --- | --- | --- | --- |
+| Valid solid, IoU above 0.9 | 209 | 1 | 81 | 93 |
+| Valid solid, IoU from 0.5 to 0.9 | 24 | 0 | 47 | 54 |
+| Valid solid, IoU below 0.5 | 9 | 2 | 69 | 93 |
+| Reply reached the length limit unfinished | 0 | 1 | 27 | 3 |
+| Program raised an error | 1 | 239 | 10 | 0 |
+| Solid was invalid | 0 | 0 | 9 | 0 |
+| **Total** | **243** | **243** | **243** | **243** |
 
 **By complexity.** Share of parts with IoU above 0.9, by the number of build steps in the true program:
 
-| Steps | Parts | Claude Opus 5.5, zero-shot | Qwen2.5-VL (3B), zero-shot | Qwen2.5-VL (3B), fine-tuned |
-| --- | --- | --- | --- | --- |
-| 1 | 116 | 93.1% | 0.0% | 57.8% |
-| 2 | 63 | 90.5% | 0.0% | 17.5% |
-| 3 or more | 64 | 68.8% | 1.6% | 4.7% |
+| Steps | Parts | Claude Opus 5.5, zero-shot | Qwen2.5-VL (3B), zero-shot | Qwen2.5-VL (3B), SFT | Qwen2.5-VL (3B), SFT + GRPO |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 116 | 93.1% | 0.0% | 57.8% | 59.5% |
+| 2 | 63 | 90.5% | 0.0% | 17.5% | 31.7% |
+| 3 or more | 64 | 68.8% | 1.6% | 4.7% | 6.2% |
 
-What the fine-tuned model gets wrong:
+What the model gets wrong after SFT:
 
 - **It works on single-step parts and falls off sharply after that.**
 - **It does not know when to stop.** In 22 of the 27 unfinished replies the true program fits well inside the length limit, but the model keeps adding steps, up to 17 for a part that needs 2.
 - **It gets stated sizes wrong.** The drawing gives the overall width, depth and height, yet 71 of its 197 valid solids are off by more than 5% on at least one of them.
 - **Its errors are geometric, not syntactic.** 7 of the 10 are an arc through three points that do not define one.
 
-Next-token loss does not reward stopping or correct geometry. That is the reason for the planned stage that trains on a geometric reward.
+Next-token loss does not reward stopping or correct geometry. GRPO trains on a geometric reward instead.
 
-## Fine-tuning
+What GRPO changes:
+
+- **It removes the failures above.** Unfinished replies fall from 27 to 3. Errors and invalid solids fall from 19 to 0. Failures with a wrong overall size fall from 70 to 36.
+- **Mean IoU rises by 0.103,** compared part by part, with a standard error of 0.018.
+- **Exact parts rise less,** from 81 to 93. The gain is in two-step parts. Parts with three or more steps barely move.
+- **It makes the model simplify.** Before GRPO, 79 of 162 failed programs had more build steps than the part needs. After, 80 of 150 have fewer. Median volume error rises from 13.0% to 25.0%. The reward pays 0.4 for a finished, valid solid of the right size before any credit for shape, so a plain block is a safe choice. A reward that weights shape more is the next experiment.
+
+## Supervised fine-tuning (SFT)
 
 Qwen2.5-VL (3B) is trained to write the verified program when shown the drawing. The training loop is written in plain PyTorch, in [`src/d2b/models/finetune.py`](src/d2b/models/finetune.py).
 
@@ -106,6 +113,26 @@ Qwen2.5-VL (3B) is trained to write the verified program when shown the drawing.
 - **The checkpoint was chosen by geometry, not by loss.** Validation loss fell at every check and ended level with the training loss. The three best checkpoints each wrote programs for 100 validation drawings, and the one whose solids scored highest was kept.
 - **The test set was used once,** after every choice was fixed.
 - **Long programs had to fit in 24 GB.** The longest examples did not fit even one at a time, so gradient checkpointing is switched on for the longest 5% of batches only.
+
+## GRPO (reinforcement learning)
+
+The model from SFT is trained further on the shape its programs build. For each drawing it writes several programs, each is executed and scored, and the model is pushed toward the ones that beat their group. The loop is in [`src/d2b/models/grpo.py`](src/d2b/models/grpo.py) and the reward in [`src/d2b/models/reward.py`](src/d2b/models/reward.py). Both are written for this project in plain PyTorch.
+
+| Setting | Value |
+| --- | --- |
+| Starting point | The LoRA weights from SFT. The same weights are trained further, and nothing else in the model changes |
+| Reward | Four marks that add to 1: reply finished (0.1), valid solid (0.1), overall width, depth and height within 5% (0.2), IoU with the true part (0.6) |
+| Sampling | 8 programs per drawing at temperature 1.0, 4 drawings per round, replies capped at 1,024 tokens |
+| Advantage | Reward minus the mean reward of the group |
+| Loss | Advantage times the cross-entropy of the model's own program. Each batch is used once |
+| Drawings | Equal numbers of parts with 1, 2, and 3 or more steps |
+| Schedule | Learning rate 1e-5 with warm-up and cosine decay, 290 rounds, 9,280 programs sampled |
+| Hardware and time | One RTX PRO 4000 (24 GB), 12.4 hours |
+
+- **The reward gives part marks on purpose.** With IoU alone, every failed program scores 0 and a group of failures teaches nothing. The marks for finishing, validity and size each answer a failure measured after SFT.
+- **Settings follow published work.** Group size, temperature and learning rate are taken from [cadrille](https://arxiv.org/abs/2505.22914), [CAD-Coder](https://arxiv.org/abs/2505.19713) and the [TRL GRPO documentation](https://huggingface.co/docs/trl/main/en/grpo_trainer). Two temperatures were compared on sampled reward before training.
+- **Progress is measured on held-out drawings.** Every 25 rounds the model writes one program each for 50 validation drawings with sampling off. Their mean reward rose from 0.588 to 0.728. Training stops itself if that score falls at two checks in a row, which did not happen.
+- **The checkpoint was chosen by geometry on validation drawings,** and the test set was used once.
 
 ## Data pipeline
 
@@ -157,11 +184,10 @@ Throughput on 800 designs, producing all four outputs (Apple M4 Pro):
 
 ## Roadmap
 
-Built: converter with verification, Ray pipeline, geometric evaluator with a sandbox, two zero-shot baselines, LoRA fine-tune.
+Built: converter with verification, Ray pipeline, geometric evaluator with a sandbox, two zero-shot baselines, supervised fine-tuning with LoRA, GRPO with a geometric reward.
 
 Next:
 
-- [ ] GRPO with a geometric reward
 - [ ] Demo: upload a drawing, see the solid
 - [ ] WebGL viewer with MCP tools for natural-language edits, with approval before each change
 - [ ] Execute, check, repair loop
@@ -181,7 +207,7 @@ To reproduce the conversion results, download the Fusion 360 Gallery reconstruct
 uv run python -m d2b.data.verify   # all 8,625 designs, about 13 minutes on 10 cores
 ```
 
-Training is in [`src/d2b/models/finetune.py`](src/d2b/models/finetune.py), generation in [`src/d2b/models/qwen.py`](src/d2b/models/qwen.py) and scoring in [`src/d2b/eval/run.py`](src/d2b/eval/run.py). The first two need a GPU with 24 GB.
+Training is in [`src/d2b/models/finetune.py`](src/d2b/models/finetune.py) and [`src/d2b/models/grpo.py`](src/d2b/models/grpo.py), generation in [`src/d2b/models/qwen.py`](src/d2b/models/qwen.py) and scoring in [`src/d2b/eval/run.py`](src/d2b/eval/run.py). Training and generation need a GPU with 24 GB.
 
 ## Data and licence
 
